@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Google OAuth test</title>
+
+  <style>
+    body {
+      margin: 0;
+      padding: 30px;
+      font-family: Arial, sans-serif;
+      background: #f4f6fa;
+    }
+
+    button {
+      padding: 14px 20px;
+      font-size: 17px;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    #authOverlay[hidden] {
+      display: none;
+    }
+
+    #authOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+      background: rgba(0, 0, 0, 0.65);
+    }
+
+    .authCard {
+      width: min(100%, 420px);
+      padding: 30px;
+      border-radius: 12px;
+      background: white;
+      text-align: center;
+    }
+
+    #authorizeButton {
+      width: 100%;
+      margin-top: 15px;
+      background: #152c4f;
+      color: white;
+      border: 0;
+      border-radius: 8px;
+      font-size: 22px;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+
+<body>
+  <div
+    id="authOverlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="authTitle"
+  >
+    <div class="authCard">
+      <h2 id="authTitle">Google authorization</h2>
+
+      <p id="authMessage" role="status" aria-live="polite">
+        Loading Google authorization...
+      </p>
+
+      <button id="authorizeButton" type="button" disabled>
+        Authorize with Google
+      </button>
+    </div>
+  </div>
+
+  <main id="pageContent" inert>
+    <h1>Apps Script connection test</h1>
+
+    <button id="testButton" type="button">
+      Test Apps Script
+    </button>
+
+    <pre id="output"></pre>
+  </main>
+
+  <script>
+    // ----- Configuration -----
+
+    const CLIENT_ID = "917773140613-jp0h7rt35mnkpfhrl2i66e6d7r2i2tpa.apps.googleusercontent.com";
+    const DEPLOYMENT_ID = "AKfycbxF07I0aJJB5yrpd5EUMprFw2dpHb14wLuRvxD1wlfJG5Aus620nHfQOlEv1UumRREi";
+
+    const STORAGE_KEY = "stockline.oauth.test";
+
+    const SCOPES = [
+      "https://www.googleapis.com/auth/spreadsheets"
+    ];
+
+    // ----- State -----
+
+    let tokenClient;
+    let accessToken = null;
+    let expiresAt = 0;
+    let googleReady = false;
+
+    const overlay = document.getElementById("authOverlay");
+    const authMessage = document.getElementById("authMessage");
+    const authorizeButton =
+      document.getElementById("authorizeButton");
+
+    const pageContent = document.getElementById("pageContent");
+    const testButton = document.getElementById("testButton");
+    const output = document.getElementById("output");
+
+    // ----- Token storage -----
+
+    function tokenIsCurrent() {
+      return Boolean(accessToken) && Date.now() < expiresAt;
+    }
+
+    function removeSavedToken() {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {}
+    }
+
+    function saveToken() {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            accessToken,
+            expiresAt,
+            clientId: CLIENT_ID,
+            scopes: SCOPES.join(" ")
+          })
+        );
+      } catch {
+        // Authorization can still work without persistent storage.
+      }
+    }
+
+    function restoreToken() {
+      try {
+        const saved = JSON.parse(
+          localStorage.getItem(STORAGE_KEY) || "null"
+        );
+
+        if (
+          !saved ||
+          typeof saved.accessToken !== "string" ||
+          !saved.accessToken ||
+          !Number.isFinite(saved.expiresAt) ||
+          Date.now() >= saved.expiresAt ||
+          saved.clientId !== CLIENT_ID ||
+          saved.scopes !== SCOPES.join(" ")
+        ) {
+          return false;
+        }
+
+        accessToken = saved.accessToken;
+        expiresAt = saved.expiresAt;
+
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    // ----- Page access -----
+
+    function requireAuthorization(message) {
+      accessToken = null;
+      expiresAt = 0;
+      removeSavedToken();
+
+      pageContent.inert = true;
+      overlay.hidden = false;
+
+      authorizeButton.disabled = !googleReady;
+
+      authMessage.textContent =
+        message || "Authorize with Google to continue.";
+    }
+
+    function enablePage() {
+      overlay.hidden = true;
+      pageContent.inert = false;
+      authorizeButton.disabled = false;
+    }
+
+    // ----- Google authorization -----
+
+    function initializeOAuth() {
+      try {
+        tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: CLIENT_ID,
+          scope: SCOPES.join(" "),
+
+          callback: response => {
+            if (response.error) {
+              requireAuthorization(
+                response.error_description || response.error
+              );
+              return;
+            }
+
+            if (
+              !google.accounts.oauth2.hasGrantedAllScopes(
+                response,
+                ...SCOPES
+              )
+            ) {
+              requireAuthorization(
+                "Please approve all required permissions."
+              );
+              return;
+            }
+
+            const lifetime = Number(response.expires_in);
+
+            if (
+              !response.access_token ||
+              !Number.isFinite(lifetime) ||
+              lifetime <= 360
+            ) {
+              requireAuthorization(
+                "Google returned an unusable token. Try again."
+              );
+              return;
+            }
+
+            accessToken = response.access_token;
+
+            // Reserve six minutes for a potentially long script run.
+            expiresAt =
+              Date.now() + lifetime * 1000 - 360000;
+
+            saveToken();
+            enablePage();
+
+            output.textContent = "Connected to Google.";
+          },
+
+          error_callback: error => {
+            requireAuthorization(
+              "Authorization could not finish: " + error.type
+            );
+          }
+        });
+
+        googleReady = true;
+
+        if (restoreToken()) {
+          enablePage();
+          output.textContent = "Restored saved authorization.";
+        } else {
+          requireAuthorization();
+        }
+      } catch (error) {
+        requireAuthorization(
+          "Unable to initialize authorization: " + error.message
+        );
+      }
+    }
+
+    authorizeButton.addEventListener("click", () => {
+      authorizeButton.disabled = true;
+      authMessage.textContent =
+        "Waiting for Google authorization...";
+
+      try {
+        tokenClient.requestAccessToken({
+          prompt: ""
+        });
+      } catch (error) {
+        requireAuthorization(error.message);
+      }
+    });
+
+    // ----- Authenticated Apps Script request -----
+
+    async function callAppsScript(functionName, ...parameters) {
+      if (!tokenIsCurrent()) {
+        requireAuthorization(
+          "Your Google connection expired. Authorize again."
+        );
+
+        throw new Error(
+          "Authorize with Google, then retry the action."
+        );
+      }
+
+      const response = await fetch(
+        `https://script.googleapis.com/v1/scripts/${DEPLOYMENT_ID}:run`,
+        {
+          method: "POST",
+
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json"
+          },
+
+          body: JSON.stringify({
+            function: functionName,
+            parameters
+          })
+        }
+      );
+
+      if (response.status === 401) {
+        requireAuthorization(
+          "Google rejected the token. Authorize again."
+        );
+
+        throw new Error(
+          "Reconnect Google, then retry the action."
+        );
+      }
+
+      const result = await response.json();
+
+      if (!response.ok || result.error) {
+        const executionError = result.error?.details?.find(
+          detail => detail.errorMessage
+        );
+
+        throw new Error(
+          executionError?.errorMessage ||
+          result.error?.message ||
+          `Request failed: ${response.status}`
+        );
+      }
+
+      return result.response?.result;
+    }
+
+    // ----- Test button -----
+
+    testButton.addEventListener("click", async () => {
+      testButton.disabled = true;
+      output.textContent = "Calling Apps Script...";
+
+      try {
+        const result = await callAppsScript(
+          "testConnection",
+          { message: "Hello from my website!" }
+        );
+
+        output.textContent = JSON.stringify(result, null, 2);
+      } catch (error) {
+        output.textContent = error.message;
+      } finally {
+        testButton.disabled = false;
+      }
+    });
+  </script>
+
+  <script
+    src="https://accounts.google.com/gsi/client"
+    async
+    defer
+    onload="initializeOAuth()"
+    onerror="document.getElementById('authMessage').textContent =
+      'Unable to load Google authorization. Reload to retry.';">
+  </script>
+</body>
+</html>

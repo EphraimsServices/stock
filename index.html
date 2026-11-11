@@ -12,6 +12,72 @@
         <link rel="stylesheet" href="prices.css">
         <link rel="stylesheet" href="text-scan.css">
         <link rel="stylesheet" href="part-numbers.css">
+        
+        <style>
+    #google-auth-overlay[hidden] {
+        display: none !important;
+    }
+
+    #google-auth-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 100000;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 24px;
+        box-sizing: border-box;
+        background: rgba(15, 23, 42, 0.75);
+    }
+
+    #google-auth-overlay .google-auth-card {
+        width: min(100%, 440px);
+        padding: 32px;
+        box-sizing: border-box;
+        border-radius: 18px;
+        background: white;
+        color: #152c4f;
+        text-align: center;
+        box-shadow: 0 20px 70px rgba(0, 0, 0, 0.4);
+    }
+
+    #google-auth-overlay h2 {
+        margin: 0 0 14px;
+    }
+
+    #google-auth-message {
+        line-height: 1.6;
+    }
+
+    #google-authorize {
+        width: 100%;
+        margin-top: 18px;
+        padding: 18px;
+        border: 0;
+        border-radius: 10px;
+        background: #152c4f;
+        color: white;
+        font: inherit;
+        font-size: 20px;
+        font-weight: 700;
+        cursor: pointer;
+    }
+
+    #google-authorize:disabled {
+        opacity: 0.6;
+        cursor: wait;
+    }
+</style>
+        
+        
+        <script src="google-auth.js" defer></script>
+
+<script
+    src="https://accounts.google.com/gsi/client"
+    defer
+    onload="StocklineAuth.initialize()"
+    onerror="StocklineAuth.libraryFailed()">
+</script>
         <script src="script.js" defer></script>
         <script src="queue.js" defer></script>
         <script src="categories.js" defer></script>
@@ -24,6 +90,34 @@
         
     </head>
     <body>
+    <div
+        id="google-auth-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="google-auth-title"
+    >
+        <div class="google-auth-card">
+            <h2 id="google-auth-title">Connect to Stockline</h2>
+
+            <p
+                id="google-auth-message"
+                role="status"
+                aria-live="polite"
+            >
+                Checking your Google connection…
+            </p>
+
+            <button
+                id="google-authorize"
+                type="button"
+                disabled
+            >
+                Authorize with Google
+            </button>
+        </div>
+    </div>
+
+    <div id="stockline-page" inert>
         <header class="topbar">
             <div class="brand">
                 <span class="logo" aria-hidden="true">S</span>
@@ -117,5 +211,6 @@
                 ><button id="confirmArchive" class="danger">Archive item</button>
             </div>
         </dialog>
+        </div>
     </body>
 </html>

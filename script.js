@@ -1,5 +1,4 @@
 'use strict';
-'use strict';
 
 window.addEventListener('message', event => {
   if (event.data?.channel !== 'stockline') return;
@@ -12,8 +11,8 @@ window.addEventListener('message', event => {
   });
 });
 // Only public deployment URLs belong here. Never put credentials in this file.
-const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQR1Zz8Is-EkKOIFlsDCUGTqn1KjyPMpwiCf30WEK02ogDwzF5GWyZRAPxhdq2Q_PJTufapYdeGiZeU/pub?gid=701993598&single=true&output=csv';
-const API_URL = 'https://script.google.com/macros/s/AKfycbx6ZUBrKNtxjsErhY8KQUugpDDJ-uP0U9-Lkms9TuAUP6xBcDW96cJKbVe_zeeNPSViXg/exec';
+const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRB5eEgM9LuovVIo8MO3nsCBiGMOdw-P5vjDFDc3qPkLAQy6lP5h9r3ZuA7NGJLMTz8f3ZhIoPnA7ND/pub?gid=1527576287&single=true&output=csv';
+//const API_URL = 'https://script.google.com/macros/s/AKfycbx6ZUBrKNtxjsErhY8KQUugpDDJ-uP0U9-Lkms9TuAUP6xBcDW96cJKbVe_zeeNPSViXg/exec';
 const $ = id => document.getElementById(id);
 const state = {items: [], history: [], offset: 0, more: false, busy: false, live: false, loaded: false};
 let mode, selected, returnFocus;
@@ -25,87 +24,53 @@ function notify(message, error = false) {
 }
 function setBusy(value) {
   state.busy = value;
-  document.querySelectorAll('button').forEach(b => b.disabled = value);
+  document.querySelectorAll('#stockline-page button').forEach(b => b.disabled = value);
   $('save').textContent = value ? 'Saving…' : 'Save changes';
   if (!value) document.querySelectorAll('[data-action],#add').forEach(b => b.disabled = !state.live);
 }
 function checkConfig() {
-  if (!API_URL.startsWith('https://script.google.com/macros/s/') || !API_URL.endsWith('/exec')) throw Error('Set API_URL in script.js to your deployed Apps Script /exec URL.');
-  if (!CSV_URL.startsWith('https://')) throw Error('Set CSV_URL in script.js to your published Inventory CSV URL.');
-}
-// Reads use validated JSONP, avoiding Apps Script cross-origin fetch restrictions.
-function readAPI(action, params = {}) {
-  return new Promise((resolve, reject) => {
-    const callback = 'stockline_' + crypto.randomUUID().replaceAll('-', '');
-    const script = document.createElement('script');
-    const timer = setTimeout(() => finish(Error('Live API timed out. Check deployment access and your connection.')), 30000);
-    function finish(error, data) { clearTimeout(timer); script.remove(); delete window[callback]; error ? reject(error) : resolve(data); }
-    window[callback] = response => response.ok ? finish(null, response.data) : finish(Error(response.error || 'API read failed.'));
-    script.onerror = () => finish(Error('Could not read the live API. Check that deployment access is Anyone.'));
-    const url = new URL(API_URL);
-    Object.entries({action, callback, ...params, _:Date.now()}).forEach(([k,v]) => url.searchParams.set(k,v));
-    script.src = url.href; document.head.append(script);
-  });
-}
-// Writes use a real POST form, not no-cors fetch. The HTML response sends a
-// correlated, origin-checked postMessage through the iframe to this page.
-function writeAPI(payload) {
-  return new Promise((resolve, reject) => {
-    const frame = document.createElement('iframe');
-    frame.name = 'write_' + payload.requestId.replaceAll('-', ''); frame.hidden = true;
-    const form = document.createElement('form'); form.hidden = true; form.method = 'POST'; form.action = API_URL; form.target = frame.name;
-    const body = document.createElement('input'); body.type = 'hidden'; body.name = 'payload';
-    body.value = JSON.stringify({...payload, transport:'iframe', clientOrigin:location.origin}); form.append(body);
-    let timer;
-    function finish(error, data) { clearTimeout(timer); window.removeEventListener('message', receive); form.remove(); frame.remove(); error ? reject(error) : resolve(data); }
-    function receive(event) {
-  let origin;
-
-  try {
-    origin = new URL(event.origin);
-  } catch {
-    return;
+  if (!window.StocklineAuth) {
+    throw new Error("Google authorization is unavailable.");
   }
 
-  const host = origin.hostname;
-
-  const trustedGoogleHost =
-    host === 'script.google.com' ||
-    host === 'script.googleusercontent.com' ||
-    host.endsWith('.script.googleusercontent.com') ||
-    /^[a-z0-9-]+-script\.googleusercontent\.com$/.test(host);
-
-  if (
-    origin.protocol !== 'https:' ||
-    origin.port !== '' ||
-    !trustedGoogleHost
-  ) {
-    return;
+  if (!CSV_URL.startsWith("https://")) {
+    throw new Error("Set CSV_URL to your published inventory CSV URL.");
   }
-
-  const response = event.data;
+}
+async function inventoryRequest(method, payload) {
+  const response = await StocklineAuth.run(
+    "websiteRequest",
+    method,
+    payload
+  );
 
   if (
     !response ||
-    typeof response !== 'object' ||
-    response.channel !== 'stockline' ||
-    response.requestId !== payload.requestId ||
-    typeof response.ok !== 'boolean'
+    typeof response !== "object" ||
+    typeof response.ok !== "boolean"
   ) {
-    return;
+    throw new Error("The inventory server returned an invalid response.");
   }
 
-  if (response.ok) {
-    finish(null, response.data);
-  } else {
-    finish(new Error(response.error || 'Save failed.'));
+  if (!response.ok) {
+    throw new Error(response.error || "Inventory request failed.");
   }
+
+  return response.data;
 }
-    window.addEventListener('message', receive);
-    timer = setTimeout(() => finish(Error('Save confirmation timed out. The change may have been saved. Refresh before trying again.')),45000);
-    document.body.append(frame,form); form.submit();
+
+function readAPI(action, params = {}) {
+  return inventoryRequest("GET", {
+    ...params,
+    action
   });
 }
+
+function writeAPI(payload) {
+  return inventoryRequest("POST", payload);
+}
+
+
 // RFC 4180-style state machine: escaped quotes, embedded commas and newlines.
 function parseCSV(text) {
   text = text.replace(/^\uFEFF/, '');
@@ -253,7 +218,22 @@ async function commit(payload) {
     }
     $('editor').close(); $('confirmation').close();
     notify('Saved successfully.'); state.history=[];state.offset=0;
-    setBusy(false); await load();
+    setBusy(false); await async function startStockline() {
+  try {
+    checkConfig();
+
+    $('syncStatus').textContent =
+      'Waiting for Google authorization…';
+
+    await StocklineAuth.ready();
+    await load();
+
+  } catch (error) {
+    notify(error.message, true);
+  }
+}
+
+startStockline();
     if (!$('historyView').hidden) await loadHistory(true);
     returnFocus?.focus();
   } catch(e) { $('formError').textContent=e.message; notify(e.message,true); }
